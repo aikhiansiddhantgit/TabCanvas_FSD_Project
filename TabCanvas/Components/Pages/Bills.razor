@@ -1,0 +1,125 @@
+﻿@page "/bills"
+@using Microsoft.AspNetCore.Authorization
+@using System.Security.Claims
+@using TabCanvas.Model
+@using TabCanvas.Services
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject BillService BillService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+<h3>Manage Bills</h3>
+
+@if (bills == null)
+{
+    <p><em>Loading bills...</em></p>
+}
+else
+{
+    <div class="row">
+        <div class="col-md-5">
+            <div class="card p-3 mb-3">
+                <h4>Create New Bill</h4>
+                <EditForm Model="newBill" OnValidSubmit="HandleCreateBill">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Bill Title:</label>
+                        <InputText class="form-control" @bind-Value="newBill.Title" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Tax %:</label>
+                        <InputNumber class="form-control" @bind-Value="newBill.TaxPercentage" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Service Charge %:</label>
+                        <InputNumber class="form-control" @bind-Value="newBill.ServiceChargePercentage" />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary">Create Bill</button>
+                </EditForm>
+            </div>
+        </div>
+
+        <div class="col-md-7">
+            <h4>Existing Bills</h4>
+            @if (bills.Count == 0)
+            {
+                <p class="text-muted">No bills created yet. Add one on the left!</p>
+            }
+            else
+            {
+                <ul class="list-group">
+                    @foreach (var bill in bills)
+                    {
+                        <li class="list-group-item d-flex justify-content-between align-items-center">
+                            <div>
+                                <a href="/bills/@bill.BillId" class="text-decoration-none fw-bold">
+                                    @bill.Title
+                                </a> <br />
+                                <small class="text-muted">Created: @bill.CreatedDate.ToShortDateString() | Status: @bill.Status</small>
+                            </div>
+                            <div>
+                                <span class="badge bg-secondary rounded-pill me-2">@bill.LineItems.Count items</span>
+                                <a href="/bills/@bill.BillId" class="btn btn-sm btn-outline-primary">Open</a>
+                            </div>
+                        </li>
+                    }
+                </ul>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private List<Bill>? bills;
+    private Bill newBill = new();
+    private string currentUserId = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity != null && user.Identity.IsAuthenticated)
+        {
+            var userIdClaim = user.FindFirst(ClaimTypes.NameIdentifier);
+            if (userIdClaim != null)
+            {
+                currentUserId = userIdClaim.Value;
+                newBill.CreatorUserID = currentUserId;
+            }
+        }
+
+        await LoadBills();
+    }
+
+    private async Task LoadBills()
+    {
+        if (!string.IsNullOrEmpty(currentUserId))
+        {
+            bills = await BillService.GetAllBillsAsync(currentUserId);
+        }
+        else
+        {
+            bills = new List<Bill>();
+        }
+    }
+
+    private async Task HandleCreateBill()
+    {
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            return;
+        }
+
+        newBill.CreatorUserID = currentUserId;
+        await BillService.CreateBillAsync(newBill);
+
+        newBill = new() { CreatorUserID = currentUserId };
+        await LoadBills();
+    }
+}

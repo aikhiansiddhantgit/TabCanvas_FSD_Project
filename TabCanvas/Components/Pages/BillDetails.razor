@@ -1,0 +1,164 @@
+﻿@page "/bills/{BillId:int}"
+@using Microsoft.AspNetCore.Authorization
+@using System.Security.Claims
+@using TabCanvas.Model
+@using TabCanvas.Services
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject BillService BillService
+@inject AuthenticationStateProvider AuthenticationStateProvider
+
+@if (bill == null)
+{
+    <p><em>Loading bill details...</em></p>
+}
+else if (unauthorized)
+{
+    <div class="alert alert-danger">You do not have permission to view this bill.</div>
+}
+else
+{
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <div>
+            <h3>@bill.Title</h3>
+            <small class="text-muted">Created: @bill.CreatedDate.ToShortDateString() | Status: @bill.Status</small>
+        </div>
+        <a href="/bills" class="btn btn-outline-secondary">Back to Bills</a>
+    </div>
+
+    <div class="row">
+        <div class="col-md-4">
+            <div class="card p-3 mb-3">
+                <h5>Add Line Item</h5>
+                <EditForm Model="newItem" OnValidSubmit="HandleAddItem">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label">Item Name:</label>
+                        <InputText class="form-control" placeholder="e.g., Xiao Long Bao" @bind-Value="newItem.ItemName" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Unit Price ($):</label>
+                        <InputNumber class="form-control" @bind-Value="newItem.Price" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label">Quantity:</label>
+                        <InputNumber class="form-control" @bind-Value="newItem.Quantity" />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100">Add Item</button>
+                </EditForm>
+            </div>
+        </div>
+
+        <div class="col-md-8">
+            <div class="card p-3">
+                <h5>Items Breakdown</h5>
+                @if (bill.LineItems.Count == 0)
+                {
+                    <p class="text-muted">No items added yet. Use the form on the left to add items.</p>
+                }
+                else
+                {
+                    <table class="table table-hover">
+                        <thead>
+                            <tr>
+                                <th>Item</th>
+                                <th class="text-end">Unit Price</th>
+                                <th class="text-center">Qty</th>
+                                <th class="text-end">Total</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in bill.LineItems)
+                            {
+                                <tr>
+                                    <td>@item.ItemName</td>
+                                    <td class="text-end">@item.Price.ToString("C")</td>
+                                    <td class="text-center">@item.Quantity</td>
+                                    <td class="text-end">@((item.Price * item.Quantity).ToString("C"))</td>
+                                    <td class="text-end">
+                                        <button class="btn btn-sm btn-outline-danger" @onclick="() => HandleDeleteItem(item.LineItemID)">
+                                            Remove
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+
+                    <hr />
+                    <div class="row justify-content-end">
+                        <div class="col-md-6">
+                            <div class="d-flex justify-content-between">
+                                <span>Subtotal:</span>
+                                <strong>@Subtotal.ToString("C")</strong>
+                            </div>
+                            <div class="d-flex justify-content-between text-muted">
+                                <span>Service Charge (@bill.ServiceChargePercentage%):</span>
+                                <span>@ServiceChargeAmount.ToString("C")</span>
+                            </div>
+                            <div class="d-flex justify-content-between text-muted">
+                                <span>Tax (@bill.TaxPercentage%):</span>
+                                <span>@TaxAmount.ToString("C")</span>
+                            </div>
+                            <hr />
+                            <div class="d-flex justify-content-between fs-5">
+                                <strong>Grand Total:</strong>
+                                <strong>@GrandTotal.ToString("C")</strong>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int BillId { get; set; }
+
+    private Bill? bill;
+    private LineItem newItem = new() { Quantity = 1 };
+    private bool unauthorized = false;
+
+    private decimal Subtotal => bill?.LineItems.Sum(i => i.Price * i.Quantity) ?? 0m;
+    private decimal ServiceChargeAmount => Subtotal * ((bill?.ServiceChargePercentage ?? 0m) / 100m);
+    private decimal TaxAmount => (Subtotal + ServiceChargeAmount) * ((bill?.TaxPercentage ?? 0m) / 100m);
+    private decimal GrandTotal => Subtotal + ServiceChargeAmount + TaxAmount;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthenticationStateProvider.GetAuthenticationStateAsync();
+        var userId = authState.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+
+        bill = await BillService.GetBillByIDAsync(BillId);
+
+        if (bill != null && bill.CreatorUserID != userId)
+        {
+            unauthorized = true;
+        }
+    }
+
+    private async Task HandleAddItem()
+    {
+        if (bill == null) return;
+
+        newItem.BillId = bill.BillId;
+        await BillService.AddLineItemAsync(newItem);
+
+        newItem = new() { Quantity = 1 };
+        bill = await BillService.GetBillByIDAsync(BillId);
+    }
+
+    private async Task HandleDeleteItem(int lineItemId)
+    {
+        await BillService.DeleteLineItemAsync(lineItemId);
+        bill = await BillService.GetBillByIDAsync(BillId);
+    }
+}
