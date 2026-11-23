@@ -1,0 +1,174 @@
+﻿@page "/bills/{BillId:int}/split"
+@using Microsoft.AspNetCore.Authorization
+@using TabCanvas.Model
+@using TabCanvas.Services
+@attribute [Authorize]
+@rendermode InteractiveServer
+@inject BillService BillService
+@inject SplitService SplitService
+
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+        <h3>Split Bill &amp; Reminders</h3>
+        @if (bill != null)
+        {
+            <small class="text-muted">@bill.Title</small>
+        }
+    </div>
+    <a href="/bills/@BillId" class="btn btn-outline-secondary">Back to Bill Details</a>
+</div>
+
+@if (bill == null)
+{
+    <p><em>Loading...</em></p>
+}
+else
+{
+    <div class="row g-4">
+        <div class="col-lg-4">
+            <div class="card shadow-sm border-0 rounded-3 p-4">
+                <h5 class="mb-3">Add Participant Share</h5>
+                <EditForm Model="newAllocation" OnValidSubmit="HandleAddAllocation">
+                    <DataAnnotationsValidator />
+                    <ValidationSummary />
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Participant Name</label>
+                        <InputText class="form-control" @bind-Value="newAllocation.ParticipantName" placeholder="e.g., Alex" />
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Link to Line Item (Optional)</label>
+                        <InputSelect class="form-select" @bind-Value="newAllocation.LineItemId">
+                            <option value="">-- Custom / General Split --</option>
+                            @foreach (var item in bill.LineItems)
+                            {
+                                <option value="@item.BillId">@item.ItemName (@item.Price.ToString("C"))</option>
+                            }
+                        </InputSelect>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label fw-semibold">Allocated Amount ($)</label>
+                        <InputNumber class="form-control" @bind-Value="newAllocation.AllocatedAmount" />
+                    </div>
+
+                    <button type="submit" class="btn btn-primary w-100">Add Share</button>
+                </EditForm>
+            </div>
+        </div>
+
+        <div class="col-lg-8">
+            <div class="card shadow-sm border-0 rounded-3 p-4">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">Allocations &amp; Nudges</h5>
+                    <span class="text-muted">
+                        Allocated: <strong>@allocations.Sum(a => a.AllocatedAmount).ToString("C")</strong>
+                    </span>
+                </div>
+
+                @if (allocations.Count == 0)
+                {
+                    <p class="text-muted mb-0">No participant shares added yet.</p>
+                }
+                else
+                {
+                    @foreach (var alloc in allocations)
+                    {
+                        <div class="border rounded-3 p-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>@alloc.ParticipantName</strong>
+                                    <span class="ms-2 badge @(alloc.IsPaid ? "bg-success" : "bg-warning text-dark")">
+                                        @(alloc.IsPaid ? "Paid" : "Unpaid")
+                                    </span>
+                                    <div class="text-muted small">
+                                        Amount: <strong>@alloc.AllocatedAmount.ToString("C")</strong>
+                                        @if (alloc.NudgeLogs.Count > 0)
+                                        {
+                                            <span> | Nudges sent: @alloc.NudgeLogs.Count</span>
+                                        }
+                                    </div>
+                                </div>
+
+                                <div class="d-flex gap-2">
+                                    <button class="btn btn-sm btn-outline-success" @onclick="() => HandleTogglePaid(alloc.Id)">
+                                        @(alloc.IsPaid ? "Mark Unpaid" : "Mark Paid")
+                                    </button>
+                                    @if (!alloc.IsPaid)
+                                    {
+                                        <button class="btn btn-sm btn-outline-warning text-dark" @onclick="() => HandleSendNudge(alloc.Id)">
+                                            Send Nudge
+                                        </button>
+                                    }
+                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => HandleDelete(alloc.Id)">
+                                        Remove
+                                    </button>
+                                </div>
+                            </div>
+
+                            @if (alloc.NudgeLogs.Count > 0)
+                            {
+                                <div class="mt-2 pt-2 border-top small text-muted">
+                                    @foreach (var log in alloc.NudgeLogs.Take(3))
+                                    {
+                                        <div>• @log.SentAt.ToLocalTime().ToString("g") — @log.Note</div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter]
+    public int BillId { get; set; }
+
+    private Bill? bill;
+    private List<ParticipantAllocation> allocations = [];
+    private ParticipantAllocation newAllocation = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        bill = await BillService.GetBillByIDAsync(BillId);
+        await LoadAllocations();
+    }
+
+    private async Task LoadAllocations()
+    {
+        allocations = await SplitService.GetAllocationsByBillIdAsync(BillId);
+    }
+
+    private async Task HandleAddAllocation()
+    {
+        if (newAllocation.AllocatedAmount <= 0 || string.IsNullOrWhiteSpace(newAllocation.ParticipantName))
+            return;
+
+        newAllocation.BillId = BillId;
+        await SplitService.AddAllocationAsync(newAllocation);
+        newAllocation = new();
+        await LoadAllocations();
+    }
+
+    private async Task HandleTogglePaid(int id)
+    {
+        await SplitService.TogglePaidStatusAsync(id);
+        await LoadAllocations();
+    }
+
+    private async Task HandleSendNudge(int allocationId)
+    {
+        await SplitService.LogNudgeAsync(allocationId);
+        await LoadAllocations();
+    }
+
+    private async Task HandleDelete(int id)
+    {
+        await SplitService.DeleteAllocationAsync(id);
+        await LoadAllocations();
+    }
+}

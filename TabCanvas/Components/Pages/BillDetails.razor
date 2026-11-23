@@ -23,7 +23,10 @@ else
             <h3>@bill.Title</h3>
             <small class="text-muted">Created: @bill.CreatedDate.ToShortDateString() | Status: @bill.Status</small>
         </div>
-        <a href="/bills" class="btn btn-outline-secondary">Back to Bills</a>
+        <div>
+            <a href="/bills/@BillId/split" class="btn btn-primary me-2">Split &amp; Nudges</a>
+            <a href="/bills" class="btn btn-outline-secondary">Back to Bills</a>
+        </div>
     </div>
 
     <div class="row">

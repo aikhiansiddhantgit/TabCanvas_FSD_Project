@@ -314,6 +314,65 @@ namespace TabCanvas.Migrations
                     b.ToTable("lineItems");
                 });
 
+            modelBuilder.Entity("TabCanvas.Model.NudgeLog", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("ParticipantAllocationId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("SentAt")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParticipantAllocationId");
+
+                    b.ToTable("NudgeLogs");
+                });
+
+            modelBuilder.Entity("TabCanvas.Model.ParticipantAllocation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("AllocatedAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BillId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsPaid")
+                        .HasColumnType("bit");
+
+                    b.Property<int?>("LineItemId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PaidDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("ParticipantName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("ParticipantAllocations");
+                });
+
             modelBuilder.Entity("Microsoft.AspNetCore.Identity.IdentityRoleClaim<string>", b =>
                 {
                     b.HasOne("Microsoft.AspNetCore.Identity.IdentityRole", null)
@@ -438,9 +497,23 @@ namespace TabCanvas.Migrations
                     b.Navigation("Bill");
                 });
 
+            modelBuilder.Entity("TabCanvas.Model.NudgeLog", b =>
+                {
+                    b.HasOne("TabCanvas.Model.ParticipantAllocation", null)
+                        .WithMany("NudgeLogs")
+                        .HasForeignKey("ParticipantAllocationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("TabCanvas.Model.Bill", b =>
                 {
                     b.Navigation("LineItems");
+                });
+
+            modelBuilder.Entity("TabCanvas.Model.ParticipantAllocation", b =>
+                {
+                    b.Navigation("NudgeLogs");
                 });
 #pragma warning restore 612, 618
         }

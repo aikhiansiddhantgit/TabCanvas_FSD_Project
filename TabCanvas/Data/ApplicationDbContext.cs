@@ -8,5 +8,8 @@ namespace TabCanvas.Data
     {
         public DbSet<Bill> Bills { get; set; }
         public DbSet<LineItem> lineItems { get; set; }
+
+        public DbSet<ParticipantAllocation> ParticipantAllocations { get; set; }
+        public DbSet<NudgeLog> NudgeLogs { get; set; }
     }
 }
