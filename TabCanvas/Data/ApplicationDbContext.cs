@@ -11,5 +11,7 @@ namespace TabCanvas.Data
 
         public DbSet<ParticipantAllocation> ParticipantAllocations { get; set; }
         public DbSet<NudgeLog> NudgeLogs { get; set; }
+
+        public DbSet<Friend> Friends { get; set; } = null!;
     }
 }

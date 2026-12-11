@@ -1,0 +1,130 @@
+﻿@page "/history"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using TabCanvas.Data
+@using TabCanvas.Model
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>History - TabCanvas</PageTitle>
+
+<h3>Bill &amp; Tab History</h3>
+
+@if (isLoading)
+{
+    <p><em>Loading history...</em></p>
+}
+else if (string.IsNullOrEmpty(currentUserId))
+{
+    <p class="text-muted">Please log in to view your closed bills and settled tabs.</p>
+}
+else
+{
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="card p-4 shadow-sm border-0 rounded-3">
+                <h5 class="mb-3">Closed Bills You Created</h5>
+
+                @if (closedBills.Count == 0)
+                {
+                    <p class="text-muted mb-0">No closed bills yet.</p>
+                }
+                else
+                {
+                    @foreach (var b in closedBills)
+                    {
+                        var totalAllocated = allAllocations
+                            .Where(a => a.BillId == b.BillId)
+                            .Sum(a => a.AllocatedAmount);
+
+                        <div class="border rounded-3 p-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>@b.Title</strong>
+                                    <span class="ms-2 badge bg-secondary">@b.Status</span>
+                                    <div class="text-muted small">
+                                        Created: @b.CreatedDate.ToLocalTime().ToString("d") • Total Split: <strong>@totalAllocated.ToString("C")</strong>
+                                    </div>
+                                </div>
+                                <a href="/bills/@b.BillId/split" class="btn btn-sm btn-outline-secondary">Details</a>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card p-4 shadow-sm border-0 rounded-3">
+                <h5 class="mb-3">Paid Shares (Tabs You Settled)</h5>
+
+                @if (paidShares.Count == 0)
+                {
+                    <p class="text-muted mb-0">No paid shares recorded yet.</p>
+                }
+                else
+                {
+                    @foreach (var alloc in paidShares)
+                    {
+                        var billTitle = billLookup.TryGetValue(alloc.BillId, out var b) ? b.Title : $"Bill #{alloc.BillId}";
+                        <div class="border rounded-3 p-3 mb-3">
+                            <strong>@billTitle</strong>
+                            <span class="ms-2 badge bg-success">Paid</span>
+                            <div class="text-muted small">
+                                Amount: <strong>@alloc.AllocatedAmount.ToString("C")</strong>
+                                @if (alloc.PaidDate.HasValue)
+                                {
+                                    <span> • Paid on @alloc.PaidDate.Value.ToLocalTime().ToString("d")</span>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool isLoading = true;
+    private string? currentUserId;
+    private List<Bill> closedBills = [];
+    private List<ParticipantAllocation> allAllocations = [];
+    private List<ParticipantAllocation> paidShares = [];
+    private Dictionary<int, Bill> billLookup = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            var appUser = await UserManager.GetUserAsync(user);
+            currentUserId = appUser?.Id;
+
+            if (!string.IsNullOrEmpty(currentUserId))
+            {
+                var allBills = await DbContext.Bills.ToListAsync();
+                billLookup = allBills.ToDictionary(b => b.BillId);
+                allAllocations = await DbContext.ParticipantAllocations.ToListAsync();
+
+                closedBills = allBills
+                    .Where(b => b.CreatorUserID == currentUserId && b.Status == "Closed")
+                    .OrderByDescending(b => b.BillId)
+                    .ToList();
+
+                paidShares = allAllocations
+                    .Where(a => a.FriendUserId == currentUserId && a.IsPaid)
+                    .OrderByDescending(a => a.Id)
+                    .ToList();
+            }
+        }
+
+        isLoading = false;
+    }
+}

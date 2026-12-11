@@ -11,6 +11,9 @@ namespace TabCanvas.Model
 
         public int? LineItemId { get; set; }
 
+        public string? FriendUserId { get; set; }
+        public string? FriendEmailId { get; set; }
+
         [Required]
         [StringLength(100)]
         public string ParticipantName { get; set; } = string.Empty;

@@ -1,0 +1,260 @@
+﻿@page "/friends"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using TabCanvas.Data
+@using TabCanvas.Model
+
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
+
+<PageTitle>Friends</PageTitle>
+
+<h3>Friends</h3>
+
+@if (!string.IsNullOrEmpty(statusMessage))
+{
+    <div class="alert alert-info alert-dismissible fade show" role="alert">
+        @statusMessage
+        <button type="button" class="btn-close" @onclick="() => statusMessage = null"></button>
+    </div>
+}
+
+<div class="card mb-4">
+    <div class="card-body">
+        <h5 class="card-title">Add Friend by Username</h5>
+        <div class="row g-2 align-items-center">
+            <div class="col-sm-8 col-md-6">
+                <input type="text" class="form-control" placeholder="Enter exact username" @bind="friendUsernameInput" @bind:event="oninput" />
+            </div>
+            <div class="col-auto">
+                <button class="btn btn-primary" @onclick="AddFriend">Add Friend</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@if (friends is null)
+{
+    <p>Loading friends...</p>
+}
+else if (friends.Count == 0)
+{
+    <p class="text-muted">No friends added yet. Add someone using their username above.</p>
+}
+else
+{
+    <div class="list-group mb-4">
+        @foreach (var friend in friends)
+        {
+            <div class="list-group-item d-flex justify-content-between align-items-center">
+                <div>
+                    <strong>@friend.Username</strong>
+                </div>
+                <button class="btn btn-sm btn-outline-danger" @onclick="() => RemoveFriend(friend.Id)">Remove</button>
+            </div>
+        }
+    </div>
+}
+
+<div class="card shadow-sm border-0 rounded-3 p-4 mt-4">
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="mb-0">Received Nudges</h5>
+        <span class="badge bg-info text-dark">@receivedNudges.Count</span>
+    </div>
+
+    @if (receivedNudges.Count == 0)
+    {
+        <p class="text-muted mb-0">No nudges received yet.</p>
+    }
+    else
+    {
+        @foreach (var item in receivedNudges)
+        {
+            <div class="border rounded-3 p-3 mb-2">
+                <div class="d-flex justify-content-between align-items-start">
+                    <div>
+                        <strong>@item.BillTitle</strong>
+                        <span class="ms-2 text-muted small">from @item.OwnerName</span>
+                        <span class="ms-2 badge @(item.IsPaid ? "bg-success" : "bg-warning text-dark")">
+                            @(item.IsPaid ? "Paid" : "Unpaid")
+                        </span>
+                        <div class="mt-1">@item.Note</div>
+                        <div class="text-muted small mt-1">
+                            Sent @item.SentAt.ToLocalTime().ToString("g") • Share: <strong>@item.AllocatedAmount.ToString("C")</strong>
+                        </div>
+                    </div>
+                    <a href="/bills/@item.BillId/split" class="btn btn-sm btn-outline-primary">View Tab</a>
+                </div>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private record ReceivedNudgeItem(
+        int BillId,
+        string BillTitle,
+        string OwnerName,
+        decimal AllocatedAmount,
+        bool IsPaid,
+        string Note,
+        DateTime SentAt
+    );
+
+    private string? currentUserId;
+    private string? currentUserName;
+    private string friendUsernameInput = string.Empty;
+    private string? statusMessage;
+    private List<Friend>? friends;
+    private List<ReceivedNudgeItem> receivedNudges = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            var appUser = await UserManager.GetUserAsync(user);
+            currentUserId = appUser?.Id;
+            currentUserName = appUser?.UserName;
+            await LoadFriends();
+            await LoadReceivedNudges();
+        }
+        else
+        {
+            friends = new();
+            statusMessage = "Please log in to manage your friends.";
+        }
+    }
+
+    private async Task LoadFriends()
+    {
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            friends = new();
+            return;
+        }
+
+        friends = await DbContext.Friends
+            .Where(f => f.OwnerUserId == currentUserId)
+            .OrderBy(f => f.Username)
+            .ToListAsync();
+    }
+
+    private async Task LoadReceivedNudges()
+    {
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            receivedNudges = [];
+            return;
+        }
+
+        var bills = await DbContext.Bills.ToListAsync();
+        var billLookup = bills.ToDictionary(b => b.BillId);
+
+        var users = await UserManager.Users.ToListAsync();
+        var userNameLookup = users.ToDictionary(u => u.Id, u => u.UserName ?? "Bill Owner");
+
+        var allAllocations = await DbContext.ParticipantAllocations
+            .Include(a => a.NudgeLogs)
+            .ToListAsync();
+
+        var matchingAllocations = allAllocations
+            .Where(a => a.NudgeLogs.Count > 0 &&
+                (a.FriendUserId == currentUserId ||
+                 (string.IsNullOrEmpty(a.FriendUserId) && !string.IsNullOrEmpty(currentUserName) &&
+                  string.Equals(a.ParticipantName, currentUserName, StringComparison.OrdinalIgnoreCase))))
+            .ToList();
+
+        receivedNudges = matchingAllocations
+            .SelectMany(a => a.NudgeLogs.Select(log =>
+            {
+                billLookup.TryGetValue(a.BillId, out var bill);
+                var ownerName = bill is not null && userNameLookup.TryGetValue(bill.CreatorUserID, out var name)
+                    ? name
+                    : "Bill Owner";
+
+                return new ReceivedNudgeItem(
+                    a.BillId,
+                    bill?.Title ?? $"Bill #{a.BillId}",
+                    ownerName,
+                    a.AllocatedAmount,
+                    a.IsPaid,
+                    log.Note,
+                    log.SentAt
+                );
+            }))
+            .OrderByDescending(n => n.SentAt)
+            .ToList();
+    }
+
+    private async Task AddFriend()
+    {
+        statusMessage = null;
+
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            statusMessage = "You must be logged in to add friends.";
+            return;
+        }
+
+        var targetUsername = friendUsernameInput.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(targetUsername))
+        {
+            statusMessage = "Please enter a username.";
+            return;
+        }
+
+        var targetUser = await UserManager.FindByNameAsync(targetUsername);
+        if (targetUser is null)
+        {
+            statusMessage = $"No user found with username '{targetUsername}'.";
+            return;
+        }
+
+        if (targetUser.Id == currentUserId)
+        {
+            statusMessage = "You cannot add yourself as a friend.";
+            return;
+        }
+
+        var alreadyExists = await DbContext.Friends
+            .AnyAsync(f => f.OwnerUserId == currentUserId && f.FriendUserId == targetUser.Id);
+
+        if (alreadyExists)
+        {
+            statusMessage = $"{targetUser.UserName} is already in your friends list.";
+            return;
+        }
+
+        var newFriend = new Friend
+        {
+            OwnerUserId = currentUserId,
+            FriendUserId = targetUser.Id,
+            Username = targetUser.UserName ?? targetUsername
+        };
+
+        DbContext.Friends.Add(newFriend);
+        await DbContext.SaveChangesAsync();
+
+        friendUsernameInput = string.Empty;
+        statusMessage = $"Added {newFriend.Username} to your friends!";
+        await LoadFriends();
+    }
+
+    private async Task RemoveFriend(int friendId)
+    {
+        var record = await DbContext.Friends.FirstOrDefaultAsync(f => f.Id == friendId && f.OwnerUserId == currentUserId);
+        if (record is not null)
+        {
+            DbContext.Friends.Remove(record);
+            await DbContext.SaveChangesAsync();
+            statusMessage = $"Removed {record.Username}.";
+            await LoadFriends();
+        }
+    }
+}

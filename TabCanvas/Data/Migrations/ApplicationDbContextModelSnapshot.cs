@@ -285,6 +285,32 @@ namespace TabCanvas.Migrations
                     b.ToTable("Bills");
                 });
 
+            modelBuilder.Entity("TabCanvas.Model.Friend", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FriendUserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("OwnerUserId")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("Username")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Friends");
+                });
+
             modelBuilder.Entity("TabCanvas.Model.LineItem", b =>
                 {
                     b.Property<int>("LineItemID")
@@ -353,6 +379,12 @@ namespace TabCanvas.Migrations
 
                     b.Property<int>("BillId")
                         .HasColumnType("int");
+
+                    b.Property<string>("FriendEmailId")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("FriendUserId")
+                        .HasColumnType("nvarchar(max)");
 
                     b.Property<bool>("IsPaid")
                         .HasColumnType("bit");

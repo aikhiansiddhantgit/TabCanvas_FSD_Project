@@ -1,79 +1,138 @@
 ﻿@page "/bills/{BillId:int}/split"
 @using Microsoft.AspNetCore.Authorization
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using TabCanvas.Data
 @using TabCanvas.Model
 @using TabCanvas.Services
 @attribute [Authorize]
 @rendermode InteractiveServer
 @inject BillService BillService
 @inject SplitService SplitService
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
 
 <div class="d-flex justify-content-between align-items-center mb-3">
     <div>
         <h3>Split Bill &amp; Reminders</h3>
         @if (bill != null)
         {
-            <small class="text-muted">@bill.Title</small>
+            <small class="text-muted">@bill.Title (@bill.Status)</small>
         }
     </div>
-    <a href="/bills/@BillId" class="btn btn-outline-secondary">Back to Bill Details</a>
+    <div>
+        @if (isOwner)
+        {
+            <button type="button" class="btn btn-success me-2" @onclick="HandleSettleAll">Settle All</button>
+            <button type="button" class="btn btn-dark me-2" @onclick="HandleCloseBill">Close Bill</button>
+        }
+        <a href="/bills/@BillId" class="btn btn-outline-secondary">Back to Bill Details</a>
+    </div>
 </div>
 
-@if (bill == null)
+@if (!string.IsNullOrEmpty(closeStatusMessage))
+{
+    <div class="alert alert-success alert-dismissible fade show" role="alert">
+        @closeStatusMessage
+        <button type="button" class="btn-close" @onclick="() => closeStatusMessage = null"></button>
+    </div>
+}
+
+@if (isLoading)
 {
     <p><em>Loading...</em></p>
+}
+else if (bill == null)
+{
+    <p class="text-muted">Bill not found.</p>
+}
+else if (!isOwner && !hasAccessAsParticipant)
+{
+    <div class="alert alert-warning">
+        You don't have access to manage or view this bill's split.
+    </div>
 }
 else
 {
     <div class="row g-4">
-        <div class="col-lg-4">
-            <div class="card shadow-sm border-0 rounded-3 p-4">
-                <h5 class="mb-3">Add Participant Share</h5>
-                <EditForm Model="newAllocation" OnValidSubmit="HandleAddAllocation">
-                    <DataAnnotationsValidator />
-                    <ValidationSummary />
+        @if (isOwner)
+        {
+            <div class="col-lg-4">
+                <div class="card shadow-sm border-0 rounded-3 p-4">
+                    <h5 class="mb-3">Add Participant Share</h5>
+                    <EditForm Model="newAllocation" OnValidSubmit="HandleAddAllocation">
+                        <DataAnnotationsValidator />
+                        <ValidationSummary />
 
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Participant Name</label>
-                        <InputText class="form-control" @bind-Value="newAllocation.ParticipantName" placeholder="e.g., Alex" />
-                    </div>
-
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Link to Line Item (Optional)</label>
-                        <InputSelect class="form-select" @bind-Value="newAllocation.LineItemId">
-                            <option value="">-- Custom / General Split --</option>
-                            @foreach (var item in bill.LineItems)
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Select Friend</label>
+                            @if (friends is null)
                             {
-                                <option value="@item.BillId">@item.ItemName (@item.Price.ToString("C"))</option>
+                                <p class="text-muted small mb-0">Loading friends...</p>
                             }
-                        </InputSelect>
-                    </div>
+                            else if (friends.Count == 0)
+                            {
+                                <div class="alert alert-warning py-2 small mb-0">
+                                    No friends yet. <a href="/friends">Add friends by username</a> first.
+                                </div>
+                            }
+                            else
+                            {
+                                <select class="form-select" value="@selectedFriendId" @onchange="OnFriendChanged">
+                                    <option value="0">-- Choose a friend --</option>
+                                    @foreach (var friend in friends)
+                                    {
+                                        <option value="@friend.Id">@friend.Username</option>
+                                    }
+                                </select>
+                            }
+                        </div>
 
-                    <div class="mb-3">
-                        <label class="form-label fw-semibold">Allocated Amount ($)</label>
-                        <InputNumber class="form-control" @bind-Value="newAllocation.AllocatedAmount" />
-                    </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Link to Line Item (Optional)</label>
+                            <InputSelect class="form-select" @bind-Value="newAllocation.LineItemId">
+                                <option value="">-- Custom / General Split --</option>
+                                @foreach (var item in bill.LineItems)
+                                {
+                                    <option value="@item.BillId">@item.ItemName (@item.Price.ToString("C"))</option>
+                                }
+                            </InputSelect>
+                        </div>
 
-                    <button type="submit" class="btn btn-primary w-100">Add Share</button>
-                </EditForm>
+                        <div class="mb-3">
+                            <label class="form-label fw-semibold">Allocated Amount ($)</label>
+                            <InputNumber class="form-control" @bind-Value="newAllocation.AllocatedAmount" />
+                        </div>
+
+                        @if (!string.IsNullOrEmpty(formError))
+                        {
+                            <div class="text-danger small mb-2">@formError</div>
+                        }
+
+                        <button type="submit" class="btn btn-primary w-100">Add Share</button>
+                    </EditForm>
+                </div>
             </div>
-        </div>
+        }
 
-        <div class="col-lg-8">
+        <div class="@(isOwner ? "col-lg-8" : "col-lg-12")">
             <div class="card shadow-sm border-0 rounded-3 p-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h5 class="mb-0">Allocations &amp; Nudges</h5>
+                    <h5 class="mb-0">@(isOwner ? "Allocations & Nudges" : "Your Share on This Bill")</h5>
                     <span class="text-muted">
-                        Allocated: <strong>@allocations.Sum(a => a.AllocatedAmount).ToString("C")</strong>
+                        Allocated: <strong>@visibleAllocations.Sum(a => a.AllocatedAmount).ToString("C")</strong>
                     </span>
                 </div>
 
-                @if (allocations.Count == 0)
+                @if (visibleAllocations.Count == 0)
                 {
-                    <p class="text-muted mb-0">No participant shares added yet.</p>
+                    <p class="text-muted mb-0">No participant shares to display.</p>
                 }
                 else
                 {
-                    @foreach (var alloc in allocations)
+                    @foreach (var alloc in visibleAllocations)
                     {
                         <div class="border rounded-3 p-3 mb-3">
                             <div class="d-flex justify-content-between align-items-center">
@@ -92,18 +151,24 @@ else
                                 </div>
 
                                 <div class="d-flex gap-2">
-                                    <button class="btn btn-sm btn-outline-success" @onclick="() => HandleTogglePaid(alloc.Id)">
-                                        @(alloc.IsPaid ? "Mark Unpaid" : "Mark Paid")
-                                    </button>
-                                    @if (!alloc.IsPaid)
+                                    @if (isOwner || alloc.FriendUserId == currentUserId)
                                     {
-                                        <button class="btn btn-sm btn-outline-warning text-dark" @onclick="() => HandleSendNudge(alloc.Id)">
+                                        <button type="button" class="btn btn-sm btn-outline-success" @onclick="() => HandleTogglePaid(alloc.Id)">
+                                            @(alloc.IsPaid ? "Mark Unpaid" : "Mark Paid")
+                                        </button>
+                                    }
+                                    @if (isOwner && !alloc.IsPaid)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-warning text-dark" @onclick="() => HandleSendNudge(alloc.Id)">
                                             Send Nudge
                                         </button>
                                     }
-                                    <button class="btn btn-sm btn-outline-danger" @onclick="() => HandleDelete(alloc.Id)">
-                                        Remove
-                                    </button>
+                                    @if (isOwner)
+                                    {
+                                        <button type="button" class="btn btn-sm btn-outline-danger" @onclick="() => HandleDelete(alloc.Id)">
+                                            Remove
+                                        </button>
+                                    }
                                 </div>
                             </div>
 
@@ -128,14 +193,56 @@ else
     [Parameter]
     public int BillId { get; set; }
 
+    private bool isLoading = true;
+    private string? currentUserId;
+    private string? currentUserName;
     private Bill? bill;
     private List<ParticipantAllocation> allocations = [];
     private ParticipantAllocation newAllocation = new();
+    private List<Friend>? friends;
+    private int selectedFriendId = 0;
+    private string? formError;
+    private string? closeStatusMessage;
+
+    private bool isOwner => bill != null && !string.IsNullOrEmpty(currentUserId) && bill.CreatorUserID == currentUserId;
+
+    private bool hasAccessAsParticipant => !string.IsNullOrEmpty(currentUserId) &&
+        allocations.Any(a => a.FriendUserId == currentUserId ||
+            (!string.IsNullOrEmpty(currentUserName) && string.Equals(a.ParticipantName, currentUserName, StringComparison.OrdinalIgnoreCase)));
+
+    private List<ParticipantAllocation> visibleAllocations => isOwner
+        ? allocations
+        : allocations.Where(a => a.FriendUserId == currentUserId ||
+            (!string.IsNullOrEmpty(currentUserName) && string.Equals(a.ParticipantName, currentUserName, StringComparison.OrdinalIgnoreCase))).ToList();
 
     protected override async Task OnInitializedAsync()
     {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            var appUser = await UserManager.GetUserAsync(authState.User);
+            currentUserId = appUser?.Id;
+            currentUserName = appUser?.UserName;
+        }
+
         bill = await BillService.GetBillByIDAsync(BillId);
+        await LoadFriends();
         await LoadAllocations();
+        isLoading = false;
+    }
+
+    private async Task LoadFriends()
+    {
+        if (string.IsNullOrEmpty(currentUserId))
+        {
+            friends = [];
+            return;
+        }
+
+        friends = await DbContext.Friends
+            .Where(f => f.OwnerUserId == currentUserId)
+            .OrderBy(f => f.Username)
+            .ToListAsync();
     }
 
     private async Task LoadAllocations()
@@ -145,12 +252,34 @@ else
 
     private async Task HandleAddAllocation()
     {
-        if (newAllocation.AllocatedAmount <= 0 || string.IsNullOrWhiteSpace(newAllocation.ParticipantName))
+        if (!isOwner) return;
+
+        formError = null;
+        var chosenFriend = friends?.FirstOrDefault(f => f.Id == selectedFriendId);
+
+        if (chosenFriend is null)
+        {
+            formError = "Please select a friend from the dropdown.";
             return;
+        }
+
+        if (newAllocation.AllocatedAmount <= 0)
+        {
+            formError = "Please enter an allocated amount greater than $0.";
+            return;
+        }
+
+        var friendAccount = await UserManager.FindByIdAsync(chosenFriend.FriendUserId);
 
         newAllocation.BillId = BillId;
+        newAllocation.ParticipantName = chosenFriend.Username;
+        newAllocation.FriendUserId = chosenFriend.FriendUserId;
+        newAllocation.FriendEmailId = friendAccount?.Email;
+
         await SplitService.AddAllocationAsync(newAllocation);
+
         newAllocation = new();
+        selectedFriendId = 0;
         await LoadAllocations();
     }
 
@@ -162,13 +291,62 @@ else
 
     private async Task HandleSendNudge(int allocationId)
     {
+        if (!isOwner) return;
         await SplitService.LogNudgeAsync(allocationId);
         await LoadAllocations();
     }
 
     private async Task HandleDelete(int id)
     {
+        if (!isOwner) return;
         await SplitService.DeleteAllocationAsync(id);
+        await LoadAllocations();
+    }
+
+    private async Task HandleSettleAll()
+    {
+        if (!isOwner) return;
+
+        await SplitService.SettleAllAllocationsAsync(BillId);
+
+        var trackedBill = await DbContext.Bills.FirstOrDefaultAsync(b => b.BillId == BillId);
+        if (trackedBill is not null)
+        {
+            trackedBill.Status = "Closed";
+            await DbContext.SaveChangesAsync();
+            bill = trackedBill;
+        }
+
+        closeStatusMessage = $"'{bill?.Title}' has been settled, closed, and moved to History.";
+        await LoadAllocations();
+    }
+
+    private void OnFriendChanged(ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out var id))
+        {
+            selectedFriendId = id;
+            var chosen = friends?.FirstOrDefault(f => f.Id == selectedFriendId);
+            newAllocation.ParticipantName = chosen?.Username ?? string.Empty;
+        }
+    }
+
+    private async Task HandleCloseBill()
+    {
+        if (!isOwner) return;
+
+        var trackedBill = await DbContext.Bills.FirstOrDefaultAsync(b => b.BillId == BillId);
+        if (trackedBill is null)
+        {
+            closeStatusMessage = "Could not find this bill in the database.";
+            return;
+        }
+
+        trackedBill.Status = "Closed";
+        await DbContext.SaveChangesAsync();
+
+        bill = trackedBill;
+        closeStatusMessage = $"'{trackedBill.Title}' is now closed and moved to History.";
         await LoadAllocations();
     }
 }

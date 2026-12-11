@@ -56,5 +56,20 @@ namespace TabCanvas.Services
             _context.NudgeLogs.Add(log);
             await _context.SaveChangesAsync();
         }
+
+        public async Task SettleAllAllocationsAsync(int billId)
+        {
+            var items = await _context.ParticipantAllocations
+                .Where(a => a.BillId == billId && !a.IsPaid)
+                .ToListAsync();
+
+            foreach (var item in items)
+            {
+                item.IsPaid = true;
+                item.PaidDate = DateTime.UtcNow;
+            }
+
+            await _context.SaveChangesAsync();
+        }
     }
 }

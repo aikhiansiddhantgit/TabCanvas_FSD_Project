@@ -1,7 +1,176 @@
 ﻿@page "/"
+@rendermode InteractiveServer
+@using Microsoft.AspNetCore.Components.Authorization
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using TabCanvas.Data
+@using TabCanvas.Model
 
-<PageTitle>Home</PageTitle>
+@inject ApplicationDbContext DbContext
+@inject UserManager<ApplicationUser> UserManager
+@inject AuthenticationStateProvider AuthStateProvider
 
-<h1>Hello, world!</h1>
+<PageTitle>Home - TabCanvas</PageTitle>
 
-Welcome to your new app.
+<h3>Notifications &amp; Tabs</h3>
+
+@if (isLoading)
+{
+    <p><em>Loading your tabs...</em></p>
+}
+else if (string.IsNullOrEmpty(currentUserId))
+{
+    <div class="card p-4 shadow-sm border-0 rounded-3">
+        <h5>Welcome to TabCanvas</h5>
+        <p class="text-muted mb-3">Log in to view tabs you owe, bills you're splitting, and recent updates.</p>
+        <div>
+            <a href="Account/Login" class="btn btn-primary me-2">Log in</a>
+            <a href="Account/Register" class="btn btn-outline-secondary">Register</a>
+        </div>
+    </div>
+}
+else
+{
+    <div class="row g-4">
+        <div class="col-lg-6">
+            <div class="card p-4 shadow-sm border-0 rounded-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">Tabs You Owe</h5>
+                    <span class="badge bg-warning text-dark">@tabsYouOwe.Count unpaid</span>
+                </div>
+
+                @if (tabsYouOwe.Count == 0)
+                {
+                    <p class="text-muted mb-0">You don't owe anything right now. All clear!</p>
+                }
+                else
+                {
+                    @foreach (var alloc in tabsYouOwe)
+                    {
+                        var billTitle = billLookup.TryGetValue(alloc.BillId, out var b) ? b.Title : $"Bill #{alloc.BillId}";
+                        <div class="border rounded-3 p-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <strong>@billTitle</strong>
+                                    <div class="text-muted small">
+                                        You owe: <strong>@alloc.AllocatedAmount.ToString("C")</strong>
+                                        @if (alloc.NudgeLogs.Count > 0)
+                                        {
+                                            <span> • @alloc.NudgeLogs.Count nudge(s)</span>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="d-flex gap-2">
+                                    <button class="btn btn-sm btn-success" @onclick="() => MarkSharePaid(alloc.Id)">Mark Paid</button>
+                                    <a href="/bills/@alloc.BillId/split" class="btn btn-sm btn-outline-primary">View</a>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+
+        <div class="col-lg-6">
+            <div class="card p-4 shadow-sm border-0 rounded-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="mb-0">Your Active Bills</h5>
+                    <a href="/bills" class="btn btn-sm btn-outline-secondary">All Bills</a>
+                </div>
+
+                @if (activeOwnedBills.Count == 0)
+                {
+                    <p class="text-muted mb-0">No active bills created yet.</p>
+                }
+                else
+                {
+                    @foreach (var b in activeOwnedBills)
+                    {
+                        var unpaidTotal = allAllocations
+                            .Where(a => a.BillId == b.BillId && !a.IsPaid)
+                            .Sum(a => a.AllocatedAmount);
+
+                        <div class="border rounded-3 p-3 mb-3">
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div>
+                                    <strong>@b.Title</strong>
+                                    <div class="text-muted small">
+                                        Status: <strong>@b.Status</strong> • Unpaid shares: <strong>@unpaidTotal.ToString("C")</strong>
+                                    </div>
+                                </div>
+                                <a href="/bills/@b.BillId/split" class="btn btn-sm btn-outline-primary">Manage Split</a>
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool isLoading = true;
+    private string? currentUserId;
+    private List<ParticipantAllocation> tabsYouOwe = [];
+    private List<ParticipantAllocation> allAllocations = [];
+    private List<Bill> activeOwnedBills = [];
+    private Dictionary<int, Bill> billLookup = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+        var user = authState.User;
+
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            var appUser = await UserManager.GetUserAsync(user);
+            currentUserId = appUser?.Id;
+            if (!string.IsNullOrEmpty(currentUserId))
+            {
+                await LoadDashboardData();
+            }
+        }
+
+        isLoading = false;
+    }
+
+    private async Task LoadDashboardData()
+    {
+        var allBills = await DbContext.Bills.ToListAsync();
+        billLookup = allBills.ToDictionary(b => b.BillId);
+
+        allAllocations = await DbContext.ParticipantAllocations
+            .Include(a => a.NudgeLogs)
+            .ToListAsync();
+
+        var closedBillIds = allBills
+            .Where(b => b.Status == "Closed")
+            .Select(b => b.BillId)
+            .ToHashSet();
+
+        tabsYouOwe = allAllocations
+            .Where(a => !a.IsPaid && !closedBillIds.Contains(a.BillId) &&
+                (a.FriendUserId == currentUserId ||
+                 (string.IsNullOrEmpty(a.FriendUserId) && !string.IsNullOrEmpty(currentUserId) &&
+                  string.Equals(a.ParticipantName, currentUserId, StringComparison.OrdinalIgnoreCase))))
+            .OrderByDescending(a => a.Id)
+            .ToList();
+
+        activeOwnedBills = allBills
+            .Where(b => b.CreatorUserID == currentUserId && b.Status != "Closed")
+            .OrderByDescending(b => b.BillId)
+            .ToList();
+    }
+
+    private async Task MarkSharePaid(int allocationId)
+    {
+        var alloc = await DbContext.ParticipantAllocations.FindAsync(allocationId);
+        if (alloc is not null)
+        {
+            alloc.IsPaid = true;
+            alloc.PaidDate = DateTime.UtcNow;
+            await DbContext.SaveChangesAsync();
+            await LoadDashboardData();
+        }
+    }
+}
